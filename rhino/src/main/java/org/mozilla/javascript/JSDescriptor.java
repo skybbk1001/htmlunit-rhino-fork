@@ -1,12 +1,15 @@
 package org.mozilla.javascript;
 
+import org.mozilla.javascript.debug.DebuggableScript;
+
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
-import org.mozilla.javascript.debug.DebuggableScript;
 
 /**
  * This class holds all the meta-data associated with a function in as an immutable form as
@@ -35,6 +38,7 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements Serializable
     private final JSCode<T> constructor;
     private final JSDescriptor<?> parent;
     public List<JSDescriptor<JSFunction>> nestedFunctions;
+    private transient Set<String> declaredFunctionNames;
     private final String[] paramAndVarNames;
     private final boolean[] paramIsConst;
     private final int flags;
@@ -217,6 +221,10 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements Serializable
     }
 
     public boolean hasFunctionNamed(String name) {
+        // Historical contract: false means a declaration already supplies the binding.
+        if (declaredFunctionNames != null && name != null) {
+            return !declaredFunctionNames.contains(name);
+        }
         for (int f = 0; f < getFunctionCount(); f++) {
             var functionData = getFunction(f);
             if (!functionData.declaredAsFunctionExpression()
@@ -394,6 +402,16 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements Serializable
                             nestedFunctions.stream()
                                     .map(x -> x.build(result, consumer))
                                     .collect(Collectors.toList()));
+            // Avoid a set for small scopes. Build once before sharing the compiled script.
+            if (result.getFunctionCount() >= 16) {
+                var names = new HashSet<String>();
+                for (var function : result.nestedFunctions) {
+                    if (!function.declaredAsFunctionExpression()) {
+                        names.add(function.getFunctionName());
+                    }
+                }
+                result.declaredFunctionNames = names;
+            }
             return result;
         }
 
